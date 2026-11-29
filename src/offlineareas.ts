@@ -77,17 +77,13 @@ export function areasVisible(): boolean {
 }
 
 /**
- * Чи вся видима частина мапи лежить у збережених ділянках (однією чи кількома сусідніми) — тоді запасні
- * зображення не потрібні. Перевіряємо сіткою 5×5 точок.
+ * Яка частка цих точок [довгота, широта] лежить у збережених ділянках (0…1). Так оцінюється, скільки видимої
+ * частини мапи збережено: точки — сітка по екрану (src/oldmap.ts), тож поворот мапи враховано.
  */
-export function areaCovers(b: BBox): boolean {
-  const areas = savedAreas();
-  if (!areas.length) return false;
-  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-    const x = b[0] + ((b[2] - b[0]) * i) / 4, y = b[1] + ((b[3] - b[1]) * j) / 4;
-    if (!areas.some((a) => x >= a.bbox[0] && x <= a.bbox[2] && y >= a.bbox[1] && y <= a.bbox[3])) return false;
-  }
-  return true;
+export function savedShare(points: [number, number][], areas: SavedArea[] = savedAreas()): number {
+  if (!areas.length || !points.length) return 0;
+  const inside = points.filter(([x, y]) => areas.some((a) => x >= a.bbox[0] && x <= a.bbox[2] && y >= a.bbox[1] && y <= a.bbox[3])).length;
+  return inside / points.length;
 }
 
 /** Межі збережених ділянок для показу на мапі (пунктирні прямокутники). */

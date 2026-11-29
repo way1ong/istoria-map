@@ -1,7 +1,7 @@
 import { Popup } from 'maplibre-gl';
 import type { CustomLayerInterface, ExpressionSpecification, FilterSpecification, GeoJSONSource, MapLayerMouseEvent, Map as MLMap } from 'maplibre-gl';
 import { loadVectorOverlay, seriesById, seriesSheets } from './data';
-import { areaCovers } from './offlineareas';
+import { onAreasChange, savedAreas, savedShare } from './offlineareas';
 import { lt, t } from './i18n';
 import type { HistMap, LText } from './types';
 
@@ -66,17 +66,22 @@ export function addOldMap(map: MLMap, m: HistMap, opts: { prefix: string; before
   const before = () => [opts.beforeId ?? []].flat().find((id) => map.getLayer(id));
   const setPointer = () => { map.getCanvas().style.cursor = 'pointer'; };
   const unsetPointer = () => { map.getCanvas().style.cursor = ''; };
+  // Шар оригіналів (Allmaps). Запасні зображення завжди лягають під нього, навіть коли додаються пізніше
+  // (аркуші серії додаються під час руху мапи): інакше без мережі вони закривали різкі збережені ділянки,
+  // і вся мапа ставала розмитою, щойно край екрана виходив за ділянку.
+  const warpedId = `${opts.prefix}-warped`;
+  const under = () => (map.getLayer(warpedId) ? warpedId : before());
   const addImage = (id: string, url: string, coordinates: [number, number][], zoom: { minzoom?: number; maxzoom?: number } = {}) => {
     map.addSource(id, { type: 'image', url, coordinates: coordinates as Corners });
-    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity }, ...zoom }, before());
+    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity }, ...zoom }, under());
     ids.push(id);
   };
 
   const series = seriesById(m.series);
-  const georef = hasWebGL2() ? (series ? series.georef : m.georef) : undefined;
   // Без мережі оригінали IIIF є лише на збережених ділянках (src/offlineareas.ts): запасні зображення лишаються
-  // на всіх масштабах, а ховаються там, де видима частина мапи — у збереженій ділянці.
+  // на всіх масштабах під ними. Якщо жодної ділянки не збережено, шар оригіналів без мережі не потрібен зовсім.
   const offline = navigator.onLine === false;
+  const georef = hasWebGL2() && (!offline || savedAreas().length > 0) ? (series ? series.georef : m.georef) : undefined;
   const members = series ? seriesSheets(m) : [m];
 
   // Підпис джерел у кнопці «i» мапи: невидимий шар з атрибуцією, поки стара мапа показана.
@@ -87,7 +92,8 @@ export function addOldMap(map: MLMap, m: HistMap, opts: { prefix: string; before
   ids.push(attrId);
 
   let update: (() => void) | null = null;
-  let onAreaMove: (() => void) | null = null;
+  let syncFallback: (() => void) | null = null;
+  let offAreas: (() => void) | null = null;
   let onRestored: (() => void) | null = null;
   const vectorIds: { id: string; prop: 'fill-opacity' | 'line-opacity' | 'circle-opacity' | 'circle-stroke-opacity'; k: number }[] = [];
   const clickLayers: string[] = [];
@@ -219,13 +225,29 @@ export function addOldMap(map: MLMap, m: HistMap, opts: { prefix: string; before
   }
 
   if (georef) {
-    const layerId = `${opts.prefix}-warped`;
+    const layerId = warpedId;
+    // яка частка видимої частини мапи лежить у збережених ділянках: сітка 5×5 точок екрана (з поворотом мапи теж)
+    let areas = savedAreas();
+    const viewShare = () => {
+      const c = map.getCanvas();
+      const pts: [number, number][] = [];
+      for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+        const p = map.unproject([c.clientWidth * (0.01 + 0.245 * i), c.clientHeight * (0.01 + 0.245 * j)]);
+        pts.push([p.lng, p.lat]);
+      }
+      return savedShare(pts, areas);
+    };
     // Бібліотеку вантажимо лише тоді, коли справді показуємо стару мапу. Після втрати графіки шар додається
     // знову (див. onRestored нижче); запасні шари й обробники налаштовуються лише раз (setupDone).
     let setupDone = false;
     const addWarped = () => import('@allmaps/maplibre').then(({ WarpedMapLayer }) => {
       if (removed || map.getLayer(layerId)) return;
-      const layer = new WarpedMapLayer({ layerId, ...ALLMAPS_BUFFER, ...(series?.grayscale ? { saturation: 0 } : {}) }) as unknown as WarpedLayer;
+      const layer = new WarpedMapLayer({
+        layerId, ...ALLMAPS_BUFFER, ...(series?.grayscale ? { saturation: 0 } : {}),
+        // Без мережі оглядові плитки (найгрубіший рівень на весь аркуш) не потрібні: під оригіналами лежать запасні
+        // зображення, а оглядова плитка аркуша зі збереженою ділянкою закривала б їх розмитою копією.
+        ...(offline ? { overviewTilesMaxResolution: 0 } : {}),
+      }) as unknown as WarpedLayer;
       // Allmaps рахує масштаб з розміру полотна: на схованій мапі (відкрито інший розділ) розмір нульовий,
       // проєкція дає NaN і кидає помилку — тоді не малюємо
       const draw = layer.render.bind(layer);
@@ -245,16 +267,25 @@ export function addOldMap(map: MLMap, m: HistMap, opts: { prefix: string; before
         // прозорості дві копії накладаються (трохи різна прив'язка дає «подвійне» зображення).
         const ovId = `${opts.prefix}-ov`, imgId = `${opts.prefix}-0`;
         if (offline) {
-          // без мережі Allmaps малює лише збережені ділянки — запасні зображення ховаємо тільки там
-          onAreaMove = () => {
-            const b = map.getBounds();
-            const inside = areaCovers([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+          // Без мережі Allmaps малює лише збережені ділянки (на місці решти service worker віддає прозорі шматки,
+          // public/sw-extra.js), а запасні зображення лежать під ним: збережене видно різко, хоч би як стояв екран.
+          // При повній непрозорості запасні зображення й так закриті оригіналами. При неповній під оригіналами
+          // просвічувала б друга, трохи зсунута копія («подвійне» зображення), а вирізати її лише під ділянками
+          // MapLibre не вміє — тому ховаємо запасні, коли збережене займає щонайменше половину екрана (тоді поза
+          // рамками стару мапу не видно), і показуємо, коли менше.
+          syncFallback = () => {
+            const hide = opacity < 1 && map.getZoom() >= (series?.allmapsMinzoom ?? 0) && viewShare() >= 0.5;
             for (const id of ids) {
-              if ((id === ovId || id === imgId || id.startsWith(`${opts.prefix}-s-`)) && map.getLayer(id)) map.setLayoutProperty(id, 'visibility', inside ? 'none' : 'visible');
+              if ((id === ovId || id === imgId || id.startsWith(`${opts.prefix}-s-`)) && map.getLayer(id)) map.setLayoutProperty(id, 'visibility', hide ? 'none' : 'visible');
             }
           };
-          map.on('moveend', onAreaMove);
-          onAreaMove();
+          // під час руху теж (інакше, поки тягнуть мапу за край ділянки, там не було б нічого); після зупинки —
+          // ще раз, уже для аркушів, які щойно додав update
+          map.on('move', syncFallback);
+          map.on('moveend', syncFallback);
+          // ділянку можна видалити й без мережі
+          offAreas = onAreasChange(() => { areas = savedAreas(); syncFallback?.(); });
+          syncFallback();
         } else if (series && map.getLayer(ovId)) {
           if (series.allmapsMinzoom) map.setLayerZoomRange(ovId, 0, series.allmapsMinzoom);
           else map.setLayoutProperty(ovId, 'visibility', 'none');
@@ -292,11 +323,13 @@ export function addOldMap(map: MLMap, m: HistMap, opts: { prefix: string; before
       for (const id of ids) if (map.getLayer(id) && map.getLayer(id)!.type === 'raster') map.setPaintProperty(id, 'raster-opacity', v);
       for (const x of vectorIds) if (map.getLayer(x.id)) map.setPaintProperty(x.id, x.prop, x.k * v);
       warped?.setOpacity(v);
+      syncFallback?.();
     },
     remove() {
       removed = true;
       if (update) map.off('moveend', update);
-      if (onAreaMove) map.off('moveend', onAreaMove);
+      if (syncFallback) { map.off('move', syncFallback); map.off('moveend', syncFallback); }
+      offAreas?.();
       if (onImageError) (map as unknown as Evented).off('imageinfofetcherror', onImageError);
       if (onRestored) map.off('webglcontextrestored', onRestored);
       if (warped && map.getLayer(warped.id)) map.removeLayer(warped.id);

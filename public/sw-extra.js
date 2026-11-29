@@ -82,6 +82,15 @@
     return caches.match(request, { cacheName: name, ignoreVary: true });
   }
 
+  // Прозорий шматок 1×1 (PNG). Без мережі ним відповідаємо на запит шматка оригіналу старої мапи (сервери IIIF),
+  // якого немає серед збережених ділянок. Бібліотека Allmaps тоді вважає шматок завантаженим і не підставляє на
+  // його місце грубіші шматки, що лишилися в її пам'яті з меншого масштабу (до 32 разів грубіші): під прозорим
+  // видно запасне зображення (src/oldmap.ts), і різкість поза ділянками не залежить від того, як людина сюди
+  // наближалась. Описи аркушів (info.json) так не підміняємо: без справжнього опису аркуш не відкрити.
+  const EMPTY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJRU5ErkJggg==';
+  const IIIF_TILE = /\/default\.(jpg|webp|png)(\?|$)/;
+  const emptyTile = () => new Response(Uint8Array.from(atob(EMPTY_PNG), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+
   /**
    * Відповідь на запит файла пакета: зі сховища, інакше з мережі. keep — покласти отриманий з мережі файл у сховище
    * (так переглянуті тайли, зображення й фото лишаються й без завантаження цілого пакета); непрозорі відповіді
@@ -94,6 +103,7 @@
       const old = await fromLegacy(bucket, request);
       if (old) return old;
     } catch (e) { /* сховище недоступне — беремо з мережі */ }
+    if (bucket === 'iiif' && self.navigator.onLine === false && IIIF_TILE.test(request.url)) return emptyTile();
     const res = await fetch(request);
     if (keep && res.status === 200 && event) {
       const copy = res.clone();
