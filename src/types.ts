@@ -148,11 +148,14 @@ export interface HistMap {
   sources?: Source[];
   /**
    * image: один скан з 4 кутами; xyz: тайли {z}/{x}/{y} (повна адреса https:// або шлях у public/,
-   * напр. tiles/generalkarte/{z}/{x}/{y}.avif); geojson: векторний шар (url — шлях у data/, напр. water/…geojson).
+   * напр. tiles/generalkarte/{z}/{x}/{y}.avif); geojson: векторний шар (url — шлях у data/, напр. water/…geojson);
+   * sheet: аркуш серії без власного зображення — його показує серія (мозаїка, власні тайли, оригінали IIIF),
+   * а запис лишається описом аркуша (рік, джерело, межі) і пунктом, яким серію вибирають у списку.
    */
-  type: 'image' | 'xyz' | 'geojson';
-  url: string;
-  /** Для image: 4 кути [NW, NE, SE, SW] як [lon, lat]. */
+  type: 'image' | 'xyz' | 'geojson' | 'sheet';
+  /** Адреса зображення, тайлів чи файлу GeoJSON; у sheet немає. */
+  url?: string;
+  /** Для image і sheet: 4 кути [NW, NE, SE, SW] як [lon, lat]. */
   coordinates?: [number, number][];
   /** Для xyz: розмір тайла в пікселях (типово 256). */
   tileSize?: number;
@@ -191,8 +194,16 @@ export interface MapSeries {
   id: string;
   title: LText;
   note?: LText;
-  /** Зведена мозаїка аркушів для дрібних масштабів: видно до зуму maxzoom, далі — окремі аркуші. */
-  overview?: { url: string; coordinates: [number, number][]; maxzoom: number };
+  /** Зведена мозаїка всіх аркушів серії: видно дрібніше за allmapsMinzoom, а без мережі чи без WebGL2 — запасним шаром на всіх масштабах. */
+  overview?: { url: string; coordinates: [number, number][] };
+  /**
+   * Власні тайли частини аркушів у повній якості (public/tiles/…, зуми minzoom–maxzoom): ці аркуші застосунок показує
+   * з них — і з мережею, і без неї (пакет «Без інтернету»), а Allmaps їх пропускає. bounds — прямокутник
+   * [захід, південь, схід, північ], який тайли покривають повністю; sheets — аркуші, з яких їх зроблено
+   * (кінцівки id елементів прив'язки georef, напр. "15-XX"); pack — назва пакета «Без інтернету» з цими тайлами:
+   * без мережі тайли показуються, лише коли пакет завантажено, інакше ці аркуші лишаються за збереженими ділянками.
+   */
+  tiles?: { url: string; tileSize: number; minzoom: number; maxzoom: number; bounds: [number, number, number, number]; sheets: string[]; pack?: string };
   /** Georeference Annotation усіх аркушів серії (шлях у public/) для показу оригіналів через Allmaps. */
   georef?: string;
   /** Короткий підпис джерел для кнопки «i» мапи (замість підписів кожного аркуша). */

@@ -8,7 +8,7 @@
 //
 // Сховок files: ключ [розділ, адреса], значення — Blob (тип вмісту зберігається в самому Blob).
 // Сховок meta: дрібні записи за назвою (перелік тайлів ділянки, відомості про копію застосунку).
-export type Bucket = 'app' | 'basemap' | 'generalkarte' | 'oldmaps' | 'photos' | 'iiif';
+export type Bucket = 'app' | 'basemap' | 'generalkarte' | 'spezialkarte' | 'oldmaps' | 'photos' | 'iiif';
 
 const DB = 'istoria-offline';
 const VERSION = 1;

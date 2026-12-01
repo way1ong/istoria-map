@@ -76,16 +76,6 @@ export function areasVisible(): boolean {
   return areasOutline() || peekTimer !== 0;
 }
 
-/**
- * Яка частка цих точок [довгота, широта] лежить у збережених ділянках (0…1). Так оцінюється, скільки видимої
- * частини мапи збережено: точки — сітка по екрану (src/oldmap.ts), тож поворот мапи враховано.
- */
-export function savedShare(points: [number, number][], areas: SavedArea[] = savedAreas()): number {
-  if (!areas.length || !points.length) return 0;
-  const inside = points.filter(([x, y]) => areas.some((a) => x >= a.bbox[0] && x <= a.bbox[2] && y >= a.bbox[1] && y <= a.bbox[3])).length;
-  return inside / points.length;
-}
-
 /** Межі збережених ділянок для показу на мапі (пунктирні прямокутники). */
 export function areasGeoJSON(): GeoJSON.FeatureCollection {
   return {
@@ -146,6 +136,14 @@ function georefPaths(): string[] {
   return [...new Set([...mapSeries.map((s) => s.georef), ...histMaps.map((m) => m.georef)].filter((x): x is string => !!x))];
 }
 
+/**
+ * Аркуші, які застосунок показує власними тайлами (поле tiles серії з цією прив'язкою): їхні оригінали з IIIF
+ * не потрібні, тож ділянки на них не зберігаються.
+ */
+function tileSheets(path: string): Set<string> {
+  return new Set(mapSeries.filter((s) => s.georef === path).flatMap((s) => s.tiles?.sheets ?? []));
+}
+
 /** Файл зі сховища ділянок (якщо є), інакше з мережі — і тоді покласти його туди. */
 async function cachedJson(url: string): Promise<unknown> {
   const hit = await packBlob(IIIF, url);
@@ -161,8 +159,10 @@ async function cachedJson(url: string): Promise<unknown> {
 async function loadItems(): Promise<GeoItem[]> {
   const out: GeoItem[] = [];
   for (const path of georefPaths()) {
-    const page = await cachedJson(siteUrl(path)) as { items?: { target: { source: { id: string } }; body: { features: { properties: { resourceCoords: [number, number] }; geometry: { coordinates: [number, number] } }[] } }[] };
+    const page = await cachedJson(siteUrl(path)) as { items?: { id?: string; target: { source: { id: string } }; body: { features: { properties: { resourceCoords: [number, number] }; geometry: { coordinates: [number, number] } }[] } }[] };
+    const skip = tileSheets(path);
     for (const it of page.items ?? []) {
+      if (skip.has(String(it.id ?? '').split('#').pop() ?? '')) continue;
       const gcps = it.body.features.map((f) => ({ px: f.properties.resourceCoords, geo: f.geometry.coordinates }));
       const lons = gcps.map((g) => g.geo[0]), lats = gcps.map((g) => g.geo[1]);
       out.push({ service: it.target.source.id.replace(/\/$/, ''), gcps, bbox: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] });

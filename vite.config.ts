@@ -86,7 +86,12 @@ export default defineConfig({
             handler: async ({ request, event }) => istoriaServe('generalkarte', request, event, true),
           },
           {
-            // запасні зображення старих мап (огляд Spezialkarte, аркуші біля Göd, Ліпскі)
+            // тайли аркушів Spezialkarte довкола Göd, Vác і Dunakeszi в повній якості: пакет і переглянуті ділянки
+            urlPattern: ({ url, request }) => url.pathname.startsWith('/istoria-map/tiles/spezialkarte/') && request.cache !== 'no-store',
+            handler: async ({ request, event }) => istoriaServe('spezialkarte', request, event, true),
+          },
+          {
+            // запасні зображення старих мап (огляд Spezialkarte на всю країну, Ліпскі)
             urlPattern: ({ url, request }) => url.pathname.startsWith('/istoria-map/maps/') && request.cache !== 'no-store',
             handler: async ({ request, event }) => istoriaServe('oldmaps', request, event, true),
           },

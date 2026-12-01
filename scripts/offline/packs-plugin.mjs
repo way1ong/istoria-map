@@ -1,6 +1,7 @@
 // Плагін Vite: під час збірки створює offline/packs.json — перелік файлів пакетів для роботи без інтернету
 // (їх завантажує src/offline.ts): мапа Угорщини (частини PMTiles з public/offline/hungary.json, стиль, шрифти),
-// тайли генеральної мапи ~1910 і запасні зображення старих мап, на які посилаються data/maps і data/map-series.json.
+// тайли генеральної мапи ~1910, тайли аркушів Spezialkarte довкола Göd і запасні зображення старих мап, на які
+// посилаються data/maps і data/map-series.json.
 // Версія пакета — відбиток вмісту файлів: коли він змінюється, застосунок пропонує оновити завантажений пакет.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -36,6 +37,7 @@ export function offlinePacks() {
       const basemap = { version: ph, bytes: files.bytes + hu.bytes, files: files.files, parts, date: hu.date, maxzoom: hu.maxzoom };
 
       const generalkarte = pack(walk('public/tiles/generalkarte').filter((f) => f.endsWith('.avif')));
+      const spezialkarte = pack(walk('public/tiles/spezialkarte').filter((f) => f.endsWith('.avif')));
 
       const images = new Set();
       for (const f of readdirSync('data/maps').filter((x) => x.endsWith('.json'))) {
@@ -46,7 +48,7 @@ export function offlinePacks() {
         if (s.overview?.url && /^maps\//.test(s.overview.url)) images.add(`public/${s.overview.url}`);
       const oldmaps = pack(images);
 
-      this.emitFile({ type: 'asset', fileName: 'offline/packs.json', source: JSON.stringify({ basemap, generalkarte, oldmaps }) });
+      this.emitFile({ type: 'asset', fileName: 'offline/packs.json', source: JSON.stringify({ basemap, generalkarte, spezialkarte, oldmaps }) });
     },
   };
 }
