@@ -5,10 +5,10 @@
 // само (migrateLegacy), а поки переноситься — читається й звідти.
 //
 // Пакети: basemap — сучасна мапа (частини файлу PMTiles, стиль, шрифти), generalkarte — тайли генеральної
-// мапи ~1910, oldmaps — запасні зображення старих мап (огляд Spezialkarte, аркуші біля Göd, Ліпскі),
-// photos — мініатюри фото карток. Перелік файлів дає offline/packs.json (його створює
+// мапи ~1910, spezialkarte — тайли аркушів Spezialkarte довкола Göd, Vác і Dunakeszi в повній якості,
+// oldmaps — запасні зображення старих мап (огляд Spezialkarte на всю країну, Ліпскі), photos — мініатюри фото карток. Перелік файлів дає offline/packs.json (його створює
 // scripts/offline/packs-plugin.mjs під час збірки), перелік фото — самі дані карток.
-// Тайли generalkarte, зображення старих мап і фото service worker (vite.config.ts, public/sw-extra.js)
+// Тайли generalkarte і spezialkarte, зображення старих мап і фото service worker (vite.config.ts, public/sw-extra.js)
 // бере з того самого сховища; мапу Угорщини й шрифти читають напряму обробники адрес pmtiles:// і offline:// —
 // вони працюють і тоді, коли service worker ще не встановився.
 import { addProtocol, type AddProtocolAction } from 'maplibre-gl';
@@ -16,14 +16,16 @@ import { events, finds, illustrations, places, tools } from './data';
 import { storeClear, storeDelete, storeGet, storeKeys, storePut, storeSizes, storeSupported } from './store';
 import { thumbUrl } from './ui/render';
 
-export type PackId = 'basemap' | 'generalkarte' | 'oldmaps' | 'photos';
-export const PACK_IDS: PackId[] = ['basemap', 'generalkarte', 'oldmaps', 'photos'];
+export type PackId = 'basemap' | 'generalkarte' | 'spezialkarte' | 'oldmaps' | 'photos';
+export const PACK_IDS: PackId[] = ['basemap', 'generalkarte', 'spezialkarte', 'oldmaps', 'photos'];
 /** Розділи сховища: пакети й збережені ділянки старих мап (src/offlineareas.ts). */
 export type PackBucket = PackId | 'iiif';
 /** Давні кеші (до 23.11.2026 пакети лежали в Cache Storage); ті самі назви — у public/sw-extra.js. */
 export const LEGACY_CACHE: Record<PackBucket, string> = {
   basemap: 'istoria-offline-basemap',
   generalkarte: 'istoria-offline-generalkarte',
+  // пакет з'явився вже після переходу на IndexedDB: такого кешу ніколи не було, назва лише для повноти переліку
+  spezialkarte: 'istoria-offline-spezialkarte',
   oldmaps: 'istoria-offline-oldmaps',
   photos: 'istoria-offline-photos',
   iiif: 'istoria-offline-iiif',

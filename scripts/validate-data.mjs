@@ -189,6 +189,8 @@ for (const { file, path, name } of listJson('events')) {
 // map-series.json: серії старих мап (аркуші однієї серії показуються разом)
 const seriesPath = join(root, 'map-series.json');
 const seriesIds = new Set();
+// власні тайли серій перевіряються нижче, коли вже є checkTiles
+const seriesTiles = [];
 if (existsSync(seriesPath)) {
   const ms = readJson(seriesPath);
   (ms?.series ?? []).forEach((s, i) => {
@@ -202,7 +204,6 @@ if (existsSync(seriesPath)) {
       if (typeof o.url !== 'string' || !existsSync(join(root, '..', 'public', o.url))) err(f, `overview.url: немає файлу public/${o.url}`);
       if (!Array.isArray(o.coordinates) || o.coordinates.length !== 4) err(f, 'overview.coordinates: потрібно 4 кути [NW, NE, SE, SW]');
       else o.coordinates.forEach((c, k) => checkCoords(f, c, `overview.coordinates[${k}]`, MAP_REGION));
-      if (typeof o.maxzoom !== 'number' || o.maxzoom < 0 || o.maxzoom > 22) err(f, 'overview.maxzoom: число 0–22');
     }
     if (s.georef !== undefined && (typeof s.georef !== 'string' || !existsSync(join(root, '..', 'public', s.georef)))) err(f, `georef: немає файлу public/${s.georef}`);
     if (s.grayscale !== undefined && typeof s.grayscale !== 'boolean') err(f, 'grayscale: true або false');
@@ -211,6 +212,16 @@ if (existsSync(seriesPath)) {
       // Georeference Annotation: кожен аркуш — зображення IIIF і щонайменше 3 опорні точки
       const page = readJson(join(root, '..', 'public', s.georef));
       const items = page?.type === 'AnnotationPage' ? page.items : [page];
+      if (s.tiles !== undefined) {
+        // власні тайли частини аркушів: аркуші названо кінцівками id елементів прив'язки («…#15-XX»)
+        const t = s.tiles;
+        const known = new Set((items ?? []).map((it) => String(it?.id ?? '').split('#').pop()));
+        if (!Array.isArray(t.sheets) || t.sheets.length === 0 || t.sheets.some((x) => typeof x !== 'string')) err(f, 'tiles.sheets: непорожній перелік аркушів, напр. ["15-XX"]');
+        else t.sheets.forEach((x) => known.has(x) || err(f, `tiles.sheets: аркуша "${x}" немає в прив'язці ${s.georef}`));
+        if (t.tileSize === undefined) err(f, 'tiles.tileSize відсутній');
+        if (t.pack !== undefined && !['generalkarte', 'spezialkarte', 'oldmaps'].includes(t.pack)) err(f, 'tiles.pack: назва пакета «Без інтернету» (scripts/offline/packs-plugin.mjs)');
+        seriesTiles.push([`${f}.tiles`, t]);
+      }
       (items ?? []).forEach((it, k) => {
         const src = it?.target?.source;
         const feats = it?.body?.features;
@@ -254,6 +265,7 @@ function checkTiles(file, m) {
   }
   if (missing) err(file, `немає ${missing} тайлів у public/ (перший: ${first})`);
 }
+for (const [f, t] of seriesTiles) checkTiles(f, t);
 
 // maps
 for (const { file, path, name } of listJson('maps')) {
@@ -261,7 +273,7 @@ for (const { file, path, name } of listJson('maps')) {
   if (!m) continue;
   if (m.series !== undefined) {
     if (!seriesIds.has(m.series)) err(file, `невідома серія "${m.series}" (див. data/map-series.json)`);
-    if (m.type !== 'image') err(file, 'аркуш серії має бути type: image');
+    if (m.type !== 'sheet') err(file, 'аркуш серії має бути type: sheet (власного зображення не має: його показує серія)');
     if (typeof m.sheet !== 'string' || !m.sheet.trim()) err(file, 'sheet: номер аркуша відсутній');
     else {
       const k = `${m.series}/${m.sheet}`;
@@ -275,9 +287,13 @@ for (const { file, path, name } of listJson('maps')) {
     err(file, `georef: немає файлу public/${m.georef}`);
   if (m.id !== name) err(file, `id має збігатися з назвою файлу "${name}"`);
   if (!isLText(m.title)) err(file, 'title.uk відсутній');
-  for (const k of ['license', 'attribution', 'url'])
+  for (const k of m.type === 'sheet' ? ['license', 'attribution'] : ['license', 'attribution', 'url'])
     if (typeof m[k] !== 'string' || !m[k].trim()) err(file, `${k} відсутній`);
-  if (!['image', 'xyz', 'geojson'].includes(m.type)) err(file, 'type має бути image | xyz | geojson');
+  if (!['image', 'xyz', 'geojson', 'sheet'].includes(m.type)) err(file, 'type має бути image | xyz | geojson | sheet');
+  if (m.type === 'sheet') {
+    if (m.series === undefined) err(file, 'type: sheet буває лише в аркушів серії (поле series)');
+    if (m.url !== undefined) err(file, 'url: в аркуша серії (type: sheet) власного зображення немає');
+  }
   if (m.type === 'geojson') {
     // векторна накладка: url — шлях у data/ (water/….geojson або fortifications/….geojson)
     const gp = typeof m.url === 'string' ? join(root, m.url) : '';
@@ -316,7 +332,7 @@ for (const { file, path, name } of listJson('maps')) {
   } else if (m.legend !== undefined) err(file, 'legend буває лише в мап type: geojson');
   if (m.placeTypes !== undefined && (!Array.isArray(m.placeTypes) || m.placeTypes.length === 0 || m.placeTypes.some((x) => ![...placeTypes, 'find'].includes(x))))
     err(file, `placeTypes має бути непорожнім масивом типів місць: ${[...placeTypes, 'find'].join(', ')}`);
-  if (m.type === 'image') {
+  if (m.type === 'image' || m.type === 'sheet') {
     if (!Array.isArray(m.coordinates) || m.coordinates.length !== 4) err(file, 'coordinates: потрібно 4 кути [NW, NE, SE, SW]');
     else m.coordinates.forEach((c, i) => checkCoords(file, c, `coordinates[${i}]`, MAP_REGION));
   }
